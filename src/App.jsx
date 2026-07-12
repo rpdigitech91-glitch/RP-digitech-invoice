@@ -94,6 +94,7 @@ const defaultProfile = {
   signature: "",
   logo: DEFAULT_LOGO,
   nextNumber: 1,
+  nextQuoNumber: 1,
 };
 
 export default function InvoiceApp() {
@@ -177,10 +178,12 @@ export default function InvoiceApp() {
   const [newPwConfirm, setNewPwConfirm] = useState("");
   const [pwChangeMsg, setPwChangeMsg] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [docType, setDocType] = useState("invoice"); // invoice | quotation
   const [tab, setTab] = useState("edit"); // edit | preview (mobile)
   const [showProfile, setShowProfile] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory] = useState([]);
+  const [quoHistory, setQuoHistory] = useState([]);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState("");
 
@@ -198,6 +201,7 @@ export default function InvoiceApp() {
   const [transactionId, setTransactionId] = useState("");
   const [locked, setLocked] = useState(false);
   const [notes, setNotes] = useState("Payment due within 7 days. Thank you for your business.");
+  const [terms, setTerms] = useState("This quotation is valid for 15 days from the date of issue. Prices are subject to change after the validity period.");
 
   const printRef = useRef(null);
 
@@ -220,6 +224,10 @@ export default function InvoiceApp() {
         const idx = await storage.get("invoice-index");
         if (idx) setHistory(JSON.parse(idx.value));
       } catch {}
+      try {
+        const qidx = await storage.get("quotation-index");
+        if (qidx) setQuoHistory(JSON.parse(qidx.value));
+      } catch {}
       setLoaded(true);
     })();
   }, []);
@@ -228,7 +236,7 @@ export default function InvoiceApp() {
   useEffect(() => {
     const original = document.title;
     const beforePrint = () => {
-      document.title = `${profile.name || "Invoice"} - ${invNumber}`;
+      document.title = `${profile.name || "Document"} - ${invNumber}`;
     };
     const afterPrint = () => {
       document.title = original;
@@ -277,10 +285,19 @@ export default function InvoiceApp() {
     }
   }
 
-  async function saveInvoice() {
+  const isQuo = docType === "quotation";
+  const docPrefix = isQuo ? "QUO" : "RPD";
+  const keyPrefix = isQuo ? "quotation" : "invoice";
+  const indexKey = isQuo ? "quotation-index" : "invoice-index";
+  const counterField = isQuo ? "nextQuoNumber" : "nextNumber";
+  const activeHistory = isQuo ? quoHistory : history;
+  const docLabel = isQuo ? "Quotation" : "Invoice";
+
+  async function saveDocument() {
     setSaving(true);
     const record = {
       number: invNumber,
+      docType,
       date: invDate,
       dueDate,
       client,
@@ -293,21 +310,24 @@ export default function InvoiceApp() {
       amountPaid,
       transactionId,
       notes,
+      terms,
       subtotal,
       gstAmount,
       grandTotal,
       savedAt: new Date().toISOString(),
     };
     try {
-      const result = await storage.set(`invoice:${invNumber}`, JSON.stringify(record), false);
-      const newIndexEntry = { number: invNumber, client: client.name || "Untitled", date: invDate, total: grandTotal, paymentStatus };
-      const nextIndex = [newIndexEntry, ...history.filter((h) => h.number !== invNumber)];
-      await storage.set("invoice-index", JSON.stringify(nextIndex), false);
-      setHistory(nextIndex);
+      const result = await storage.set(`${keyPrefix}:${invNumber}`, JSON.stringify(record), false);
+      const newIndexEntry = isQuo
+        ? { number: invNumber, client: client.name || "Untitled", date: invDate, total: grandTotal }
+        : { number: invNumber, client: client.name || "Untitled", date: invDate, total: grandTotal, paymentStatus };
+      const nextIndex = [newIndexEntry, ...activeHistory.filter((h) => h.number !== invNumber)];
+      await storage.set(indexKey, JSON.stringify(nextIndex), false);
+      if (isQuo) setQuoHistory(nextIndex); else setHistory(nextIndex);
 
-      const currentNum = parseInt(invNumber.replace(/\D/g, ""), 10) || profile.nextNumber;
-      if (currentNum >= profile.nextNumber) {
-        await saveProfile({ ...profile, nextNumber: currentNum + 1 });
+      const currentNum = parseInt(invNumber.replace(/\D/g, ""), 10) || profile[counterField];
+      if (currentNum >= profile[counterField]) {
+        await saveProfile({ ...profile, [counterField]: currentNum + 1 });
       }
       if (result?.cloudError === "not-logged-in") {
         showToast("Saved on this device only — login session issue, cloud sync nahi hua");
@@ -316,7 +336,7 @@ export default function InvoiceApp() {
       } else if (result?.cloudError) {
         showToast(`Saved locally, but cloud error: ${result.cloudError}`);
       } else {
-        showToast("Invoice saved");
+        showToast(`${docLabel} saved`);
       }
       setLocked(true);
     } catch (e) {
@@ -325,11 +345,13 @@ export default function InvoiceApp() {
     setSaving(false);
   }
 
-  async function loadInvoice(number) {
+  async function loadDocument(type, number) {
+    const prefix = type === "quotation" ? "quotation" : "invoice";
     try {
-      const res = await storage.get(`invoice:${number}`);
-      if (!res) return showToast("Invoice not found");
+      const res = await storage.get(`${prefix}:${number}`);
+      if (!res) return showToast(`${type === "quotation" ? "Quotation" : "Invoice"} not found`);
       const r = JSON.parse(res.value);
+      setDocType(type);
       setInvNumber(r.number);
       setInvDate(r.date);
       setDueDate(r.dueDate || "");
@@ -342,27 +364,31 @@ export default function InvoiceApp() {
       setPaymentMethod(r.paymentMethod || "Cash");
       setAmountPaid(r.amountPaid || 0);
       setTransactionId(r.transactionId || "");
-      setNotes(r.notes);
+      setNotes(r.notes || "Payment due within 7 days. Thank you for your business.");
+      setTerms(r.terms || "This quotation is valid for 15 days from the date of issue. Prices are subject to change after the validity period.");
       setShowHistory(false);
       setTab("edit");
       setLocked(true);
-      showToast("Invoice loaded");
+      showToast(`${type === "quotation" ? "Quotation" : "Invoice"} loaded`);
     } catch {
-      showToast("Could not load invoice");
+      showToast("Could not load");
     }
   }
 
-  async function newInvoice() {
-    let latestNext = profile.nextNumber || 1;
+  async function startNewDocument(type) {
+    const cField = type === "quotation" ? "nextQuoNumber" : "nextNumber";
+    const prefix = type === "quotation" ? "QUO" : "RPD";
+    let latestNext = profile[cField] || 1;
     try {
       const p = await storage.get("profile");
       if (p) {
         const parsed = JSON.parse(p.value);
-        latestNext = parsed.nextNumber || latestNext;
+        latestNext = parsed[cField] || latestNext;
         setProfile((prev) => ({ ...prev, ...parsed }));
       }
     } catch {}
-    setInvNumber(`RPD-${String(latestNext).padStart(3, "0")}`);
+    setDocType(type);
+    setInvNumber(`${prefix}-${String(latestNext).padStart(3, "0")}`);
     setInvDate(new Date().toISOString().slice(0, 10));
     setDueDate("");
     setClient({ name: "", address: "", phone: "", email: "", gstin: "" });
@@ -374,11 +400,12 @@ export default function InvoiceApp() {
     setTransactionId("");
     setGstMode("none");
     setNotes("Payment due within 7 days. Thank you for your business.");
+    setTerms("This quotation is valid for 15 days from the date of issue. Prices are subject to change after the validity period.");
     setLocked(false);
   }
 
   function handleUnlock() {
-    if (window.confirm("Ye invoice already save ho chuka hai. Edit karne se purana record change ho jayega — pakka edit karna hai?")) {
+    if (window.confirm(`Ye ${docLabel.toLowerCase()} already save ho chuka hai. Edit karne se purana record change ho jayega — pakka edit karna hai?`)) {
       setLocked(false);
     }
   }
@@ -484,6 +511,23 @@ export default function InvoiceApp() {
         </div>
       </div>
 
+      {/* Document type switcher */}
+      <div className="no-print flex justify-center border-b bg-white" style={{ borderColor: `${gold}30` }}>
+        <div className="max-w-6xl w-full px-4 flex gap-1 pt-2">
+          {["invoice", "quotation"].map((t) => (
+            <button key={t} onClick={() => { if (t !== docType) startNewDocument(t); }}
+              className="px-4 py-2 text-sm font-medium rounded-t-md border-b-2"
+              style={{
+                color: docType === t ? ink : slate,
+                borderColor: docType === t ? stamp : "transparent",
+                background: docType === t ? paper : "transparent",
+              }}>
+              {t === "invoice" ? "Invoice" : "Quotation"}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Mobile tabs */}
       <div className="no-print md:hidden flex border-b" style={{ borderColor: `${gold}55` }}>
         {["edit", "preview"].map((t) => (
@@ -516,7 +560,7 @@ export default function InvoiceApp() {
                 <input type="date" className={inputCls} value={invDate} onChange={(e) => setInvDate(e.target.value)} />
               </div>
               <div className="flex-1 min-w-[140px]">
-                <label className="text-xs font-medium text-slate-500">Due Date</label>
+                <label className="text-xs font-medium text-slate-500">{isQuo ? "Valid Until" : "Due Date"}</label>
                 <input type="date" className={inputCls} value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
               </div>
             </div>
@@ -590,6 +634,7 @@ export default function InvoiceApp() {
             <input type="number" className={`${inputCls} mono-font`} placeholder="Discount (₹ flat)" value={discount} onChange={(e) => setDiscount(e.target.value)} />
           </div>
 
+          {!isQuo && (
           <div className="bg-white rounded-lg border border-slate-200 p-4">
             <h3 className="text-sm font-semibold mb-2" style={{ color: ink }}>Payment</h3>
             <div className="grid grid-cols-2 gap-2 mb-2">
@@ -614,21 +659,26 @@ export default function InvoiceApp() {
               <input className={`${inputCls} mono-font mt-2`} placeholder="Transaction / Reference ID (optional)" value={transactionId} onChange={(e) => setTransactionId(e.target.value)} />
             )}
           </div>
+          )}
 
           <div className="bg-white rounded-lg border border-slate-200 p-4">
-            <h3 className="text-sm font-semibold mb-2" style={{ color: ink }}>Notes</h3>
-            <textarea className={inputCls} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+            <h3 className="text-sm font-semibold mb-2" style={{ color: ink }}>{isQuo ? "Terms & Conditions" : "Notes"}</h3>
+            {isQuo ? (
+              <textarea className={inputCls} rows={3} value={terms} onChange={(e) => setTerms(e.target.value)} />
+            ) : (
+              <textarea className={inputCls} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+            )}
           </div>
           </div>
 
           <div className="flex gap-2 pb-4">
             {!locked && (
-              <button onClick={saveInvoice} disabled={saving} className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-md text-white text-sm font-medium" style={{ background: ink }}>
-                <Save size={15} /> {saving ? "Saving..." : "Save Invoice"}
+              <button onClick={saveDocument} disabled={saving} className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-md text-white text-sm font-medium" style={{ background: ink }}>
+                <Save size={15} /> {saving ? "Saving..." : `Save ${docLabel}`}
               </button>
             )}
-            <button onClick={newInvoice} className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-md text-sm font-medium border ${locked ? "flex-1" : ""}`} style={{ borderColor: slate, color: ink }}>
-              <FilePlus size={15} /> New Invoice
+            <button onClick={() => startNewDocument(docType)} className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-md text-sm font-medium border ${locked ? "flex-1" : ""}`} style={{ borderColor: slate, color: ink }}>
+              <FilePlus size={15} /> New {docLabel}
             </button>
             <button onClick={handlePrint} className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-md text-sm font-medium text-white" style={{ background: stamp }}>
               <Printer size={15} /> Print / PDF
@@ -654,23 +704,23 @@ export default function InvoiceApp() {
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-[9px] uppercase tracking-widest text-slate-400 font-semibold mb-1">Original for Recipient</div>
-                  <div className="display-font text-xl tracking-wide" style={{ color: stamp }}>INVOICE</div>
+                  {!isQuo && <div className="text-[9px] uppercase tracking-widest text-slate-400 font-semibold mb-1">Original for Recipient</div>}
+                  <div className="display-font text-xl tracking-wide" style={{ color: stamp }}>{isQuo ? "QUOTATION" : "INVOICE"}</div>
                   <div className="text-xs mono-font text-slate-600">{invNumber}</div>
                   <div className="text-xs text-slate-500 mt-1">Date: {invDate}</div>
-                  {dueDate && <div className="text-xs text-slate-500">Due: {dueDate}</div>}
+                  {dueDate && <div className="text-xs text-slate-500">{isQuo ? "Valid Until" : "Due"}: {dueDate}</div>}
                 </div>
               </div>
 
               <div className="flex justify-between mb-4">
                 <div>
-                  <div className="text-[10px] uppercase tracking-wider font-semibold" style={{ color: gold }}>Bill To</div>
+                  <div className="text-[10px] uppercase tracking-wider font-semibold" style={{ color: gold }}>{isQuo ? "Quotation For" : "Bill To"}</div>
                   <div className="text-sm font-medium" style={{ color: ink }}>{client.name || "—"}</div>
                   <div className="text-xs text-slate-500 whitespace-pre-line">{client.address}</div>
                   {client.phone && <div className="text-xs text-slate-500">{client.phone}</div>}
                   {client.gstin && <div className="text-xs text-slate-500 mono-font">GSTIN: {client.gstin}</div>}
                 </div>
-                {grandTotal > 0 && (
+                {!isQuo && grandTotal > 0 && (
                   <div className="stamp-anim self-center" style={{ transform: "rotate(-8deg)" }}>
                     <div className="border-2 rounded-full px-3 py-1.5 text-xs font-bold uppercase tracking-widest"
                       style={{
@@ -726,12 +776,12 @@ export default function InvoiceApp() {
                     <div className="flex justify-between text-slate-600"><span>IGST {gstRate}%</span><span className="mono-font">₹{inr(gstAmount)}</span></div>
                   )}
                   <div className="flex justify-between font-semibold text-base pt-1.5 border-t" style={{ borderColor: ink, color: ink }}>
-                    <span>Amount Payable</span><span className="mono-font">₹{inr(grandTotal)}</span>
+                    <span>{isQuo ? "Total Estimate" : "Amount Payable"}</span><span className="mono-font">₹{inr(grandTotal)}</span>
                   </div>
-                  {paymentStatus !== "unpaid" && (
+                  {!isQuo && paymentStatus !== "unpaid" && (
                     <div className="flex justify-between text-slate-600"><span>Amount Paid</span><span className="mono-font">₹{inr(paidAmount)}</span></div>
                   )}
-                  {dueAmount > 0 && (
+                  {!isQuo && dueAmount > 0 && (
                     <div className="flex justify-between font-semibold" style={{ color: stamp }}><span>Balance Due</span><span className="mono-font">₹{inr(dueAmount)}</span></div>
                   )}
                 </div>
@@ -741,13 +791,15 @@ export default function InvoiceApp() {
                 Rupees {numToWordsIndian(grandTotal)} Only
               </div>
 
-              <div className="text-xs mt-1 font-medium" style={{ color: paymentStatus === "paid" ? "#4C7A5D" : paymentStatus === "partial" ? gold : stamp }}>
-                {paymentStatus === "paid" && `Paid in full via ${paymentMethod}${transactionId ? ` (Ref: ${transactionId})` : ""}`}
-                {paymentStatus === "partial" && `Partially paid via ${paymentMethod}${transactionId ? ` (Ref: ${transactionId})` : ""} — ₹${inr(dueAmount)} due`}
-                {paymentStatus === "unpaid" && `Payment pending — ₹${inr(dueAmount)} due`}
-              </div>
+              {!isQuo && (
+                <div className="text-xs mt-1 font-medium" style={{ color: paymentStatus === "paid" ? "#4C7A5D" : paymentStatus === "partial" ? gold : stamp }}>
+                  {paymentStatus === "paid" && `Paid in full via ${paymentMethod}${transactionId ? ` (Ref: ${transactionId})` : ""}`}
+                  {paymentStatus === "partial" && `Partially paid via ${paymentMethod}${transactionId ? ` (Ref: ${transactionId})` : ""} — ₹${inr(dueAmount)} due`}
+                  {paymentStatus === "unpaid" && `Payment pending — ₹${inr(dueAmount)} due`}
+                </div>
+              )}
 
-              {(profile.bank || profile.upi) && (
+              {!isQuo && (profile.bank || profile.upi) && (
                 <div className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500">
                   {profile.bank && <div>Bank: {profile.bank}</div>}
                   {profile.upi && <div>UPI: {profile.upi}</div>}
@@ -764,7 +816,11 @@ export default function InvoiceApp() {
                 </div>
               </div>
 
-              {notes && <div className="mt-3 text-xs text-slate-400">{notes}</div>}
+              {isQuo ? (
+                terms && <div className="mt-3 text-xs text-slate-400 whitespace-pre-line"><span className="font-semibold text-slate-500">Terms & Conditions: </span>{terms}</div>
+              ) : (
+                notes && <div className="mt-3 text-xs text-slate-400">{notes}</div>
+              )}
             </div>
           </div>
         </div>
@@ -853,15 +909,15 @@ export default function InvoiceApp() {
         <div className="no-print fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-lg w-full max-w-md p-5 max-h-[85vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-3">
-              <h3 className="text-sm font-semibold" style={{ color: ink }}>Invoice History</h3>
+              <h3 className="text-sm font-semibold" style={{ color: ink }}>{docLabel} History</h3>
               <button onClick={() => setShowHistory(false)}><X size={18} /></button>
             </div>
-            {history.length === 0 ? (
-              <p className="text-sm text-slate-400">No saved invoices yet.</p>
+            {activeHistory.length === 0 ? (
+              <p className="text-sm text-slate-400">No saved {docLabel.toLowerCase()}s yet.</p>
             ) : (
               <div className="space-y-1.5">
-                {history.map((h) => (
-                  <button key={h.number} onClick={() => loadInvoice(h.number)}
+                {activeHistory.map((h) => (
+                  <button key={h.number} onClick={() => loadDocument(docType, h.number)}
                     className="w-full text-left px-3 py-2 rounded-md border border-slate-200 hover:bg-slate-50 flex justify-between items-center">
                     <div>
                       <div className="text-sm font-medium" style={{ color: ink }}>{h.number} — {h.client}</div>
@@ -869,9 +925,11 @@ export default function InvoiceApp() {
                     </div>
                     <div className="text-right">
                       <div className="mono-font text-sm font-medium">₹{inr(h.total)}</div>
-                      <div className="text-[10px] font-semibold uppercase" style={{ color: h.paymentStatus === "paid" ? "#4C7A5D" : h.paymentStatus === "partial" ? "#A9812E" : "#A6342F" }}>
-                        {h.paymentStatus === "paid" ? "Paid" : h.paymentStatus === "partial" ? "Partial" : "Due"}
-                      </div>
+                      {!isQuo && (
+                        <div className="text-[10px] font-semibold uppercase" style={{ color: h.paymentStatus === "paid" ? "#4C7A5D" : h.paymentStatus === "partial" ? "#A9812E" : "#A6342F" }}>
+                          {h.paymentStatus === "paid" ? "Paid" : h.paymentStatus === "partial" ? "Partial" : "Due"}
+                        </div>
+                      )}
                     </div>
                   </button>
                 ))}
