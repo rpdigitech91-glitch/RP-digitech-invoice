@@ -202,6 +202,7 @@ export default function InvoiceApp() {
   const [locked, setLocked] = useState(false);
   const [notes, setNotes] = useState("Payment due within 7 days. Thank you for your business.");
   const [terms, setTerms] = useState("This quotation is valid for 15 days from the date of issue. Prices are subject to change after the validity period.");
+  const [subject, setSubject] = useState("");
 
   const printRef = useRef(null);
 
@@ -311,6 +312,7 @@ export default function InvoiceApp() {
       transactionId,
       notes,
       terms,
+      subject,
       subtotal,
       gstAmount,
       grandTotal,
@@ -366,6 +368,7 @@ export default function InvoiceApp() {
       setTransactionId(r.transactionId || "");
       setNotes(r.notes || "Payment due within 7 days. Thank you for your business.");
       setTerms(r.terms || "This quotation is valid for 15 days from the date of issue. Prices are subject to change after the validity period.");
+      setSubject(r.subject || "");
       setShowHistory(false);
       setTab("edit");
       setLocked(true);
@@ -401,6 +404,7 @@ export default function InvoiceApp() {
     setGstMode("none");
     setNotes("Payment due within 7 days. Thank you for your business.");
     setTerms("This quotation is valid for 15 days from the date of issue. Prices are subject to change after the validity period.");
+    setSubject("");
     setLocked(false);
   }
 
@@ -567,13 +571,16 @@ export default function InvoiceApp() {
           </div>
 
           <div className="bg-white rounded-lg border border-slate-200 p-4">
-            <h3 className="text-sm font-semibold mb-2" style={{ color: ink }}>Bill To</h3>
+            <h3 className="text-sm font-semibold mb-2" style={{ color: ink }}>{isQuo ? "Quotation For" : "Bill To"}</h3>
             <div className="grid grid-cols-2 gap-2">
               <input className={`${inputCls} col-span-2`} placeholder="Client / business name" value={client.name} onChange={(e) => setClient({ ...client, name: e.target.value })} />
               <input className={`${inputCls} col-span-2`} placeholder="Address" value={client.address} onChange={(e) => setClient({ ...client, address: e.target.value })} />
               <input className={inputCls} placeholder="Phone" value={client.phone} onChange={(e) => setClient({ ...client, phone: e.target.value })} />
               <input className={inputCls} placeholder="Email" value={client.email} onChange={(e) => setClient({ ...client, email: e.target.value })} />
               <input className={`${inputCls} col-span-2`} placeholder="Client GSTIN (optional)" value={client.gstin} onChange={(e) => setClient({ ...client, gstin: e.target.value })} />
+              {isQuo && (
+                <input className={`${inputCls} col-span-2`} placeholder="Subject (e.g. Website & SEO)" value={subject} onChange={(e) => setSubject(e.target.value)} />
+              )}
             </div>
           </div>
 
@@ -592,7 +599,11 @@ export default function InvoiceApp() {
               {items.map((it) => (
                 <div key={it.id} className="border border-slate-100 rounded-md p-2">
                   <div className="flex gap-1.5 items-start mb-1.5">
-                    <input className={`${inputCls} flex-[3]`} placeholder="Description" value={it.desc} onChange={(e) => updateItem(it.id, "desc", e.target.value)} />
+                    {isQuo ? (
+                      <textarea className={`${inputCls} flex-[3]`} rows={3} placeholder={"Package name\n• Feature one\n• Feature two"} value={it.desc} onChange={(e) => updateItem(it.id, "desc", e.target.value)} />
+                    ) : (
+                      <input className={`${inputCls} flex-[3]`} placeholder="Description" value={it.desc} onChange={(e) => updateItem(it.id, "desc", e.target.value)} />
+                    )}
                     <button onClick={() => removeItem(it.id)} className="p-1.5 text-slate-400 hover:text-red-600"><Trash2 size={16} /></button>
                   </div>
                   <div className="grid grid-cols-4 gap-1.5">
@@ -733,6 +744,14 @@ export default function InvoiceApp() {
                 )}
               </div>
 
+              {isQuo && (
+                <div className="text-sm text-slate-600 mb-4 leading-relaxed">
+                  {subject && <div className="font-semibold mb-1" style={{ color: ink }}>Sub: Quotation for {subject}</div>}
+                  <div>Dear Sir/Madam,</div>
+                  <div>We are pleased to share our proposal with the pricing details as discussed below.</div>
+                </div>
+              )}
+
               <table className="w-full text-sm mb-3">
                 <thead>
                   <tr className="text-left text-[10px] uppercase tracking-wider" style={{ color: gold }}>
@@ -748,7 +767,7 @@ export default function InvoiceApp() {
                     const finalRate = (Number(it.mrp) || 0) * (1 - pct / 100);
                     return (
                       <tr key={it.id} className="border-t border-slate-100 align-top">
-                        <td className="py-1.5 pr-2">{it.desc || "—"}</td>
+                        <td className="py-1.5 pr-2 whitespace-pre-line">{it.desc || "—"}</td>
                         <td className="py-1.5 text-right mono-font">
                           <div>{inr(finalRate)}</div>
                           {pct > 0 && <div className="text-[10px] text-slate-400">{inr(it.mrp)} (-{pct}%)</div>}
@@ -799,7 +818,7 @@ export default function InvoiceApp() {
                 </div>
               )}
 
-              {!isQuo && (profile.bank || profile.upi) && (
+              {(profile.bank || profile.upi) && (
                 <div className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500">
                   {profile.bank && <div>Bank: {profile.bank}</div>}
                   {profile.upi && <div>UPI: {profile.upi}</div>}
@@ -820,6 +839,19 @@ export default function InvoiceApp() {
                 terms && <div className="mt-3 text-xs text-slate-400 whitespace-pre-line"><span className="font-semibold text-slate-500">Terms & Conditions: </span>{terms}</div>
               ) : (
                 notes && <div className="mt-3 text-xs text-slate-400">{notes}</div>
+              )}
+
+              {isQuo && (
+                <div className="mt-6 pt-4 border-t-2" style={{ borderColor: ink }}>
+                  <div className="text-xs font-semibold uppercase tracking-wider mb-2" style={{ color: gold }}>Acceptance</div>
+                  <div className="text-xs text-slate-500 mb-6">
+                    This quotation is accepted. Kindly proceed with the execution of work as per the terms above and mutually agreed upon during discussion.
+                  </div>
+                  <div className="flex justify-between text-xs text-slate-500">
+                    <div className="border-t border-slate-300 pt-1 w-40">Authorized Signatory</div>
+                    <div className="border-t border-slate-300 pt-1 w-40">Date</div>
+                  </div>
+                </div>
               )}
             </div>
           </div>
