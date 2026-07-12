@@ -18,6 +18,24 @@ const inr = (n) =>
 // Resize + compress an uploaded image so its base64 size stays well within
 // Google Sheets' ~50,000-character cell limit (photos straight from a phone
 // camera are often 1-3MB, which silently fails to save otherwise).
+// Renders line breaks, and turns **text** into bold — a lightweight way to
+// let people highlight key words in item descriptions / terms without a
+// full rich-text editor.
+function renderFormatted(text) {
+  if (!text) return null;
+  return text.split("\n").map((line, i) => (
+    <div key={i}>
+      {line.split(/(\*\*[^*]+\*\*)/g).map((part, j) =>
+        part.startsWith("**") && part.endsWith("**") ? (
+          <strong key={j}>{part.slice(2, -2)}</strong>
+        ) : (
+          <span key={j}>{part}</span>
+        )
+      )}
+    </div>
+  ));
+}
+
 function resizeImageFile(file, maxDim = 220, quality = 0.75) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -203,6 +221,12 @@ export default function InvoiceApp() {
   const [notes, setNotes] = useState("Payment due within 7 days. Thank you for your business.");
   const [terms, setTerms] = useState("This quotation is valid for 15 days from the date of issue. Prices are subject to change after the validity period.");
   const [subject, setSubject] = useState("");
+  const [greeting, setGreeting] = useState("Dear Sir/Madam,");
+  const [introMessage, setIntroMessage] = useState("We are pleased to present our proposal with the pricing details below, tailored to your requirements.");
+  const [includeRenewal, setIncludeRenewal] = useState(false);
+  const [renewalLabel, setRenewalLabel] = useState("Renewal & Maintenance (Yearly)");
+  const [renewalAmount, setRenewalAmount] = useState(0);
+  const [renewalNote, setRenewalNote] = useState("1st year maintenance is free. From next year, the above yearly charge applies.");
 
   const printRef = useRef(null);
 
@@ -313,6 +337,12 @@ export default function InvoiceApp() {
       notes,
       terms,
       subject,
+      greeting,
+      introMessage,
+      includeRenewal,
+      renewalLabel,
+      renewalAmount,
+      renewalNote,
       subtotal,
       gstAmount,
       grandTotal,
@@ -369,6 +399,12 @@ export default function InvoiceApp() {
       setNotes(r.notes || "Payment due within 7 days. Thank you for your business.");
       setTerms(r.terms || "This quotation is valid for 15 days from the date of issue. Prices are subject to change after the validity period.");
       setSubject(r.subject || "");
+      setGreeting(r.greeting || "Dear Sir/Madam,");
+      setIntroMessage(r.introMessage || "We are pleased to present our proposal with the pricing details below, tailored to your requirements.");
+      setIncludeRenewal(r.includeRenewal || false);
+      setRenewalLabel(r.renewalLabel || "Renewal & Maintenance (Yearly)");
+      setRenewalAmount(r.renewalAmount || 0);
+      setRenewalNote(r.renewalNote || "1st year maintenance is free. From next year, the above yearly charge applies.");
       setShowHistory(false);
       setTab("edit");
       setLocked(true);
@@ -405,6 +441,12 @@ export default function InvoiceApp() {
     setNotes("Payment due within 7 days. Thank you for your business.");
     setTerms("This quotation is valid for 15 days from the date of issue. Prices are subject to change after the validity period.");
     setSubject("");
+    setGreeting("Dear Sir/Madam,");
+    setIntroMessage("We are pleased to present our proposal with the pricing details below, tailored to your requirements.");
+    setIncludeRenewal(false);
+    setRenewalLabel("Renewal & Maintenance (Yearly)");
+    setRenewalAmount(0);
+    setRenewalNote("1st year maintenance is free. From next year, the above yearly charge applies.");
     setLocked(false);
   }
 
@@ -582,12 +624,19 @@ export default function InvoiceApp() {
                 <input className={`${inputCls} col-span-2`} placeholder="Subject (e.g. Website & SEO)" value={subject} onChange={(e) => setSubject(e.target.value)} />
               )}
             </div>
+            {isQuo && (
+              <div className="mt-2 space-y-2">
+                <input className={inputCls} placeholder="Greeting (e.g. Dear Sir/Madam, / Dear Dr. Sharma,)" value={greeting} onChange={(e) => setGreeting(e.target.value)} />
+                <textarea className={inputCls} rows={2} placeholder="Intro message" value={introMessage} onChange={(e) => setIntroMessage(e.target.value)} />
+              </div>
+            )}
           </div>
 
           <div className="bg-white rounded-lg border border-slate-200 p-4">
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-sm font-semibold" style={{ color: ink }}>Services</h3>
             </div>
+            {isQuo && <p className="text-[10px] text-slate-400 mb-2">Tip: wrap text in **double asterisks** to make it bold, e.g. **Website Package**</p>}
             <div className="flex flex-wrap gap-1.5 mb-3">
               {SERVICE_PRESETS.map((s) => (
                 <button key={s} onClick={() => addItem(s)} className="text-xs px-2 py-1 rounded-full border" style={{ borderColor: `${gold}88`, color: ink }}>
@@ -600,7 +649,7 @@ export default function InvoiceApp() {
                 <div key={it.id} className="border border-slate-100 rounded-md p-2">
                   <div className="flex gap-1.5 items-start mb-1.5">
                     {isQuo ? (
-                      <textarea className={`${inputCls} flex-[3]`} rows={3} placeholder={"Package name\n• Feature one\n• Feature two"} value={it.desc} onChange={(e) => updateItem(it.id, "desc", e.target.value)} />
+                      <textarea className={`${inputCls} flex-[3]`} rows={3} placeholder={"**Package name**\n• Feature one\n• Feature two"} value={it.desc} onChange={(e) => updateItem(it.id, "desc", e.target.value)} />
                     ) : (
                       <input className={`${inputCls} flex-[3]`} placeholder="Description" value={it.desc} onChange={(e) => updateItem(it.id, "desc", e.target.value)} />
                     )}
@@ -672,6 +721,24 @@ export default function InvoiceApp() {
           </div>
           )}
 
+          {isQuo && (
+          <div className="bg-white rounded-lg border border-slate-200 p-4">
+            <label className="flex items-center gap-2 text-sm font-semibold mb-2" style={{ color: ink }}>
+              <input type="checkbox" checked={includeRenewal} onChange={(e) => setIncludeRenewal(e.target.checked)} />
+              Renewal / Maintenance Charge (optional)
+            </label>
+            {includeRenewal && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <input className={inputCls} placeholder="Label (e.g. Renewal & Maintenance - Yearly)" value={renewalLabel} onChange={(e) => setRenewalLabel(e.target.value)} />
+                  <input type="number" min="0" className={`${inputCls} mono-font`} placeholder="Amount ₹" value={renewalAmount} onChange={(e) => setRenewalAmount(e.target.value)} />
+                </div>
+                <textarea className={inputCls} rows={2} placeholder="Note (e.g. 1st year free, applies from next year)" value={renewalNote} onChange={(e) => setRenewalNote(e.target.value)} />
+              </div>
+            )}
+          </div>
+          )}
+
           <div className="bg-white rounded-lg border border-slate-200 p-4">
             <h3 className="text-sm font-semibold mb-2" style={{ color: ink }}>{isQuo ? "Terms & Conditions" : "Notes"}</h3>
             {isQuo ? (
@@ -709,8 +776,8 @@ export default function InvoiceApp() {
                     <div className="display-font text-2xl font-medium" style={{ color: ink }}>{profile.name}</div>
                     <div className="text-xs text-slate-500">{profile.tagline}</div>
                     <div className="text-xs text-slate-500 mt-1 whitespace-pre-line">{profile.address}</div>
-                    {profile.phone && <div className="text-xs text-slate-500">{profile.phone}</div>}
-                    {profile.email && <div className="text-xs text-slate-500">{profile.email}</div>}
+                    {profile.phone && <div className="text-xs text-slate-500">Ph: {profile.phone}</div>}
+                    {profile.email && <div className="text-xs text-slate-500">Email: {profile.email}</div>}
                     {profile.gstin && <div className="text-xs text-slate-500 mono-font">GSTIN: {profile.gstin}</div>}
                   </div>
                 </div>
@@ -747,8 +814,8 @@ export default function InvoiceApp() {
               {isQuo && (
                 <div className="text-sm text-slate-600 mb-4 leading-relaxed">
                   {subject && <div className="font-semibold mb-1" style={{ color: ink }}>Sub: Quotation for {subject}</div>}
-                  <div>Dear Sir/Madam,</div>
-                  <div>We are pleased to share our proposal with the pricing details as discussed below.</div>
+                  <div>{greeting}</div>
+                  <div>{introMessage}</div>
                 </div>
               )}
 
@@ -767,7 +834,7 @@ export default function InvoiceApp() {
                     const finalRate = (Number(it.mrp) || 0) * (1 - pct / 100);
                     return (
                       <tr key={it.id} className="border-t border-slate-100 align-top">
-                        <td className="py-1.5 pr-2 whitespace-pre-line">{it.desc || "—"}</td>
+                        <td className="py-1.5 pr-2">{renderFormatted(it.desc) || "—"}</td>
                         <td className="py-1.5 text-right mono-font">
                           <div>{inr(finalRate)}</div>
                           {pct > 0 && <div className="text-[10px] text-slate-400">{inr(it.mrp)} (-{pct}%)</div>}
@@ -835,8 +902,21 @@ export default function InvoiceApp() {
                 </div>
               </div>
 
+              {isQuo && includeRenewal && (
+                <div className="mt-4 border rounded-md overflow-hidden" style={{ borderColor: `${gold}55` }}>
+                  <div className="text-xs font-semibold uppercase tracking-wider px-3 py-1.5" style={{ background: `${gold}15`, color: gold }}>
+                    {renewalLabel || "Renewal / Maintenance Charge"}
+                  </div>
+                  <div className="flex justify-between px-3 py-2 text-sm border-t" style={{ borderColor: `${gold}30` }}>
+                    <span className="text-slate-600">{renewalLabel || "Renewal & Maintenance"}</span>
+                    <span className="mono-font font-medium" style={{ color: ink }}>₹{inr(renewalAmount)}</span>
+                  </div>
+                  {renewalNote && <div className="px-3 pb-2 text-[11px] text-slate-400">{renewalNote}</div>}
+                </div>
+              )}
+
               {isQuo ? (
-                terms && <div className="mt-3 text-xs text-slate-400 whitespace-pre-line"><span className="font-semibold text-slate-500">Terms & Conditions: </span>{terms}</div>
+                terms && <div className="mt-3 text-xs text-slate-400"><span className="font-semibold text-slate-500">Terms & Conditions: </span>{renderFormatted(terms)}</div>
               ) : (
                 notes && <div className="mt-3 text-xs text-slate-400">{notes}</div>
               )}
